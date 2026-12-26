@@ -1,0 +1,13 @@
+{
+  "name": "anim-studio-plus",
+  "version": "1.7.5",
+  "description": "Animation Controller for Astra (id anim-studio-plus)",
+  "private": true,
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "node --check dist/index.js && node --check ui/app.js && node --check ui/editor.js && node --check ui/stickers.js",
+    "check": "node --check dist/index.js && node --check ui/app.js && node --check ui/editor.js && node --check ui/stickers.js && node --check tests/keyframes.test.js && node --check tests/backend.test.js && node --check tests/work.test.js",
+    "test": "node tests/keyframes.test.js && node tests/backend.test.js && node tests/work.test.js"
+  },
+  "license": "SEE LICENSE IN LICENSE"
+}

@@ -1,0 +1,35 @@
+[plugin]
+id = "anim-studio-plus"
+name = "Контроллер Animation"
+version = "1.7.5"
+description = "The best replacement for “Anim Studio” is - \nControl the avatar’s animations and Astra’s behavior. The plugin makes it possible to configure at what point and under what conditions a specific animation will be triggered. You can manually assign both built‑in and custom animations to different avatar states and behavior scenarios.\n- is a desirable addition to the “Библиотека Animation” plugin."
+author = "Mio"
+license = "MIT"
+icon = "icon.png"
+call_timeout_secs = 600
+
+[entry]
+command = "node"
+args = ["dist/index.js"]
+runtimes = ["node"]
+
+[capabilities]
+tools = true
+triggers = true
+ui_contributions = true
+
+[platform]
+os = []
+arch = []
+
+[config]
+schema = """
+{"type":"object","properties":{}}
+"""
+
+[bundle]
+schema = "astra.bundle/2"
+target = "noarch"
+
+[permissions]
+fire_trigger = { reason = "Plays the avatar's animation states and speaks the phrases through the Astra commands that the Animation Controller tab creates for you." }
