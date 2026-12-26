@@ -125,6 +125,11 @@ const I18N = {
       "«Стикеры» — снимки аватара с прозрачным фоном 512×512 для Telegram: встроенные, свои и библиотечные позы.",
     ],
     helpSources: "Mixamo (FBX Binary, Without Skin, 30 fps), VRoid/BOOTH (VRMA), Quaternius Universal Animation Library (CC0, GLB). Файлы .vrma, .fbx, .glb и Unity .anim/.unitypackage.",
+    helpLibTitle: "Нужны готовые анимации?",
+    helpLibText: "Самый простой путь — установить «Библиотеку Animation» из Мастерской Astra: откройте Мастерская → Плагины, введите в поиск название и нажмите «Установить». Клипы библиотеки после установки сами появятся в разделе «Анимации».",
+    helpLibOpen: "Открыть в Мастерской",
+    helpLibCopy: "Скопировать название",
+    helpLibName: "Библиотека Animation",
     helpRestart: "После изменений нажмите «Применить»: набор пересобирается из studio.json, аватар перезапускается на пару секунд.",
     // ── Импорт ──
     imp: "Добавить анимацию", impTitle: "Название", impPick: "Какие анимации взять из файла", impInplace: "Закрепить на месте (не уходит за край окна) — рекомендуется для танцев",
@@ -255,6 +260,11 @@ const I18N = {
       "“Stickers” — 512×512 transparent-background shots of the avatar for Telegram: built-in, own and library poses.",
     ],
     helpSources: "Mixamo (FBX Binary, Without Skin, 30 fps), VRoid/BOOTH (VRMA), Quaternius Universal Animation Library (CC0, GLB). Files: .vrma, .fbx, .glb and Unity .anim/.unitypackage.",
+    helpLibTitle: "Need ready-made animations?",
+    helpLibText: "The easiest way is to install Animation Library from the Astra Workshop: open Workshop → Plugins, type the name into the search and click Install. Its clips show up in the Animations tab by themselves.",
+    helpLibOpen: "Open in the Workshop",
+    helpLibCopy: "Copy the name",
+    helpLibName: "Библиотека Animation",
     helpRestart: "After changes click “Apply”: the pack is rebuilt from studio.json and the avatar restarts for a couple of seconds.",
     imp: "Add animation", impTitle: "Title", impPick: "Which animations to take from the file", impInplace: "Lock in place (does not slide out of the window) — recommended for dances",
     impNotHuman: "No humanoid skeleton (Hips) found in the file. It may not fit the avatar.",
@@ -951,8 +961,22 @@ function renderHelp() {
     <section class="sec">
       <div class="sec-head"><h2>${esc(T("helpWhere"))}</h2></div>
       <p class="sec-hint">${esc(T("helpSources"))}</p>
+      <div class="help-card" style="margin-top:10px">
+        <b>${esc(T("helpLibTitle"))}</b>
+        <p>${esc(T("helpLibText"))}</p>
+        <div class="toolbar" style="margin:8px 0 0">
+          <a class="btn sm primary" href="https://knice.tech/plugins/anim-library" target="_blank" rel="noopener">${esc(T("helpLibOpen"))}</a>
+          <button class="btn sm" onclick="copyLibName()">${esc(T("helpLibCopy"))}</button>
+        </div>
+      </div>
       <div class="toolbar" style="margin-bottom:0"><button class="btn sm" onclick="call('openFolder')">${esc(T("folder"))}: animpack.toml / studio.json</button></div>
     </section>`;
+}
+
+function copyLibName() {
+  const s = T("helpLibName");
+  try { navigator.clipboard?.writeText(s).catch(() => {}); } catch {}
+  toast(`${T("copied")}: ${s}`);
 }
 
 function renderView() {
