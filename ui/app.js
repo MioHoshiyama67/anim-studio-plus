@@ -815,7 +815,7 @@ function renderBehavior() {
   const every = W.every || [3, 8];
   const peekOn = W.peek == null ? "remind_peek" : String(W.peek);
   const peekSel = (on) => {
-    const opts = [["", T("walkNone")], ["remind_peek", T("walkPeekBuiltin")]];
+    const opts = [["remind_peek", T("walkPeekBuiltin")], ["", T("walkNone")]];
     for (const a of usable) opts.push([a.id, `${a.title}${a.enabled === false ? ` · ${T("badgeOff")}` : ""}`]);
     if (on && !opts.some(([v]) => v === on)) opts.push([on, `${on} (${a_off(on)})`]);
     return opts.map(([v, t]) => `<option value="${esc(v)}" ${v === on ? "selected" : ""}>${esc(t)}</option>`).join("");
@@ -890,8 +890,12 @@ function renderBehavior() {
   const inFile = allCmds.every((t) => c[t]?.inFile);
   const cmdsHtml = listening ? `<div class="kp-ok">${esc(T("cmdsOk"))}</div>` : inFile ? `<div class="kp-notice">${esc(T("cmdsRestart"))}</div>` : `<div class="kp-notice">${esc(T("cmdsMissing"))} <button class="btn sm primary" style="margin-left:8px" onclick="createCommands()">${esc(T("cmdsCreate"))}</button></div>`;
   const selectLife = (k) => {
-    const libOpts = (st.lib || []).filter((x) => x && x.enabled !== false && (st.basePack || x.enabled !== false)).map((x) => [x.lib_state || ("lib_" + String(x.state).replace(/^as_lib_/, "")), `${x.title} (${T("badgeLib")})`]);
-    const opts = [[OWN_STATES[k], `${OWN_STATES[k]} (${T("lifeOwn")})`], ["", T("lifeNone")], ...(st.anims || []).map((a) => [`as_${a.id}`, a.title]), ...libOpts];
+    const libOpts = (st.lib || []).filter((x) => x && x.enabled !== false).map((x) => [x.lib_state || ("lib_" + String(x.state).replace(/^as_lib_/, "")), `${x.title} (${T("badgeLib")})`]);
+    const ownStates = Array.isArray(st.ownStates) ? st.ownStates : [];
+    const opts = [[OWN_STATES[k], `${OWN_STATES[k]} (${T("lifeOwn")})`], ["", T("lifeNone")]];
+    for (const s of ownStates)
+      if (!opts.some(([v]) => v === s)) opts.push([s, `${s} (${T("lifeOwn")})`]);
+    opts.push(...(st.anims || []).map((a) => [`as_${a.id}`, a.title]), ...libOpts);
     if (L[k] && !opts.some(([v]) => v === L[k])) opts.push([L[k], `${L[k]} (${T("lifeMissing")})`]);
     return `<select class="text" onchange="setLife({${k}:this.value})">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === (L[k] ?? "") ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
   };

@@ -207,6 +207,128 @@ const DB = {
   check("withBaseFx: as_peek у правого края и возврат через greet в блоке", /\[states\.as_peek\.screen\]\nedge = "right"/.test(out4) && /when = \["state_secs >= 4"\]\nto = "greet"/.test(out4) && /\[states\.as_peek_leave\]\nclip = "portal_disappear"/.test(out4));
 }
 
+// ── 6. Время суток / сон: cue только по реальному состоянию надетого набора ────────────────
+{
+  const CUE_PACK = `[states.idle]
+clip = "idle"
+[states.greet]
+clip = "greet"
+[states.stretch]
+clip = "idle_stretch"
+[states.hello]
+clip = "greet"
+[states.yawn]
+clip = "idle_look"
+[states.remind_peek]
+clip = "remind_peek_loop"
+[states.as_pa_flair]
+clip = "as_pac_flair"
+[states.as_pl_vu_dance]
+clip = "as_plc_vu_dance"
+[states.as_pl_ual_dance_loop]
+clip = "as_plc_ual_dance_loop"
+`;
+  const ma = I.mirrorAnimOf(DB, "as_flair");
+  const ml = I.mirrorAnimOf(DB, "lib_vu_dance");
+  check("resolveCueState: своя анимация → зеркало as_pa_flair (то же имя, что пишет playMirrorToml)",
+    I.resolveCueState(DB, "as_flair", CUE_PACK) === ma.mirror &&
+    I.resolveCueState(DB, "as_flair", CUE_PACK) === "as_pa_flair" &&
+    I.playMirrorToml(DB, MIN_PACK).join("\n").includes(`[states.${ma.mirror}]`));
+  check("resolveCueState: библиотека lib_vu_dance / as_lib_ual_dance_loop → as_pl_*",
+    I.resolveCueState(DB, "lib_vu_dance", CUE_PACK) === ml.mirror &&
+    I.resolveCueState(DB, "as_lib_ual_dance_loop", CUE_PACK) === "as_pl_ual_dance_loop");
+  check("resolveCueState: встроенные имена состояний (stretch/hello/yawn/remind_peek) остаются собой",
+    ["stretch", "hello", "yawn", "remind_peek"].every((s) => I.resolveCueState(DB, s, CUE_PACK) === s));
+  check("resolveCueState: отсутствующее состояние в наборе → \"\" (нет CUE_STATE_UNKNOWN)",
+    I.resolveCueState(DB, "as_flair", MIN_PACK) === "" &&
+    I.resolveCueState(DB, "lib_vu_dance", MIN_PACK) === "" &&
+    I.resolveCueState(DB, "nope", CUE_PACK) === "" &&
+    I.resolveCueState(DB, "lib_off", CUE_PACK) === "" &&
+    I.resolveCueState(DB, "off_anim", CUE_PACK) === "");
+  check("resolveCueState: своя as_<id> в самом наборе (base) тоже принимается",
+    I.resolveCueState(DB, "as_flair", "[states.as_flair]\nclip = \"x\"\n") === "as_flair");
+  check("resolveCueState: старые имена stretch/hello/yawn без них в наборе → живое состояние greet/idle (не заглушка no-state)",
+    I.resolveCueState(DB, "stretch", MIN_PACK) === "greet" &&
+    I.resolveCueState(DB, "hello", MIN_PACK) === "greet" &&
+    I.resolveCueState(DB, "yawn", MIN_PACK) === "idle");
+  const extraDb = {
+    ...DB,
+    anims: [...DB.anims, { id: "flair2", title: "Flair 2", kind: "fbx", file: "flair.fbx", clipFile: "flair.vrma", enabled: true }],
+    mouse: { on: false, near: "random", shake: "random" },
+    life: { on: true, morning: "as_flair" },
+    work: { on: false, anims: {} }
+  };
+  const allM = [...I.playMirrorList(extraDb).keys()].sort();
+  check("playMirrorList: любая добавленная анимация (даже не выбранная в поведении) получает зеркало",
+    allM.includes("as_pa_flair2") && allM.includes("as_pl_vu_dance") && allM.includes("as_pl_ual_dance_loop") && !allM.includes("as_pa_off_anim") && !allM.includes("as_pl_off"),
+    JSON.stringify(allM));
+  const bt = I.buildToml({ ...DB, walk: { on: true, styles: [], peek: "remind_peek", peekSecs: 4, every: [3, 8], pace: 1 }, sleep: { on: true, from: 23, to: 6, after: 5 } }, "", "day", "", true);
+  check("buildToml: в своём наборе есть состояния для каждой включённой своей и библиотечной анимации",
+    /\[states\.as_flair\]/.test(bt) && /\[states\.as_lib_vu_dance\]/.test(bt) && /\[states\.as_lib_ual_dance_loop\]/.test(bt) && !/\[states\.as_lib_off\]/.test(bt) && !/\[states\.as_off_anim\]/.test(bt));
+  const sl = I.sleepToml(MIN_PACK, false);
+  const sls = sl.rows.join("\n");
+  check("sleepToml: as_sleep и синтетический zzz пишутся даже без готового zzz-эффекта в наборе",
+    sl.names.includes("as_sleep_zzz") && /\[states\.as_sleep\]/.test(sls) && /clip = "idle_breathe"/.test(sls) &&
+    /name = "as_sleep_zzz"/.test(sls) && /file = "clips\/anim-studio-plus-fx\/zzz\.png"/.test(sls) &&
+    /pet_states = \["as_sleep"\]/.test(sls) && /preset = "relaxed"/.test(sls), sls.split("\n").slice(0, 6).join(" | "));
+  const offSleepDb = { ...DB, mouse: { on: false }, life: { on: false }, work: { on: false, anims: {} } };
+  const outSleep = I.withBaseFx(MIN_PACK, [], "", {}, [], true, offSleepDb);
+  check("withBaseFx: sleepOn добавляет as_sleep в носимый набор и hub показывает as_sleep_zzz",
+    /\[states\.as_sleep\]/.test(outSleep) && /name = "as_sleep_zzz"/.test(outSleep) &&
+    /\[interactions\.none\]\nclip = "as_sleep_zzz"/.test(outSleep));
+}
+
+// ── 7. Выглядывание: умолчание Remind_peek, замена старого своего as_peek, свой выбор ─────
+{
+  const oldDb = { anims: [{ id: "crossleg_freeze_1", enabled: true }], walk: { peek: "crossleg_freeze_1", peekSecs: 4 } };
+  const mig = I.migrateWalkPeek(JSON.parse(JSON.stringify(oldDb)));
+  check("migrateWalkPeek: старый id своей анимации в walk.peek → встроенная Remind_peek (peekV=2)",
+    mig.peek === "remind_peek" && mig.peekV === 2, JSON.stringify(mig));
+  const expl = { anims: oldDb.anims, walk: { peek: "crossleg_freeze_1", peekV: 2 } };
+  check("migrateWalkPeek: явный выбор своей анимации (peekV=2) сохраняется",
+    I.migrateWalkPeek(expl).peek === "crossleg_freeze_1");
+  const none = { anims: oldDb.anims, walk: { peek: "", peekSecs: 3 } };
+  check("migrateWalkPeek: явное «— нет —» сохраняется", I.migrateWalkPeek(none).peek === "");
+  const pAnim = I.peekPlan({ walk: { peek: "anim:flair", peekSecs: 5 }, anims: DB.anims });
+  check("peekPlan: явный выбор своей анимации (в т.ч. anim:<id>) → kind anim",
+    pAnim.kind === "anim" && pAnim.anim.id === "flair" && pAnim.secs === 5);
+  const crlfPack = MIN_PACK.replace(/name = "remind_peek_in"/, 'name = "remind_peek_in" # peek').replace(/\n/g, "\r\n");
+  const cr = I.walkToml({ walks: [], peek: { builtin: true, secs: 4 } }, crlfPack).join("\n");
+  check("walkToml builtin: клипы remind_peek_* с комментарием и CRLF распознаются в наборе",
+    /\[states\.as_peek_leave\]\nclip = "portal_disappear"/.test(cr) && /\[states\.as_peek\.screen\]\nedge = "right"/.test(cr) && /start = "remind_peek_in"/.test(cr));
+  const FX_B = "# ── Anim Studio Плюс: faces and icons (written by the plugin, rewritten on every Apply) ──";
+  const FX_E = "# ── end of Anim Studio Плюс ──";
+  const OLD_CUSTOM = MIN_PACK.replace(/\n+$/, "\n") + "\n" + FX_B + `
+[[clips]]
+name = "asw_peek"
+file = "clips/anim-studio-plus/peek.vrma"
+loop = false
+fade = 0.30
+
+[states.as_peek]
+clip = "asw_peek"
+loop = false
+[[states.as_peek.transitions]]
+on = "clip_finished"
+to = "idle"
+[[states.as_peek.transitions]]
+when = ["state_secs >= 4"]
+to = "idle"
+
+` + FX_E + "\n";
+  const offPeekDb = { ...DB, mouse: { on: false }, life: { on: false }, work: { on: false, anims: {} } };
+  const rebuilt = I.withBaseFx(OLD_CUSTOM, [], "", { walks: [], peek: { builtin: true, secs: 4 } }, [], false, offPeekDb);
+  check("withBaseFx: встроенная Remind_peek заменяет старый свой as_peek (asw_peek) на портал + сцену у правого края",
+    !rebuilt.includes("asw_peek") && !rebuilt.includes("peek.vrma") &&
+    /\[states\.as_peek_leave\]\nclip = "portal_disappear"/.test(rebuilt) &&
+    /\[states\.as_peek\]\nstart = "remind_peek_in"/.test(rebuilt) &&
+    /\[states\.as_peek\.screen\]\nedge = "right"/.test(rebuilt) &&
+    /when = \["state_secs >= 4"\]\nto = "greet"/.test(rebuilt));
+  const ownWalk = I.walkToml({ walks: [], peek: { builtin: false, secs: 5 } }, MIN_PACK).join("\n");
+  check("walkToml custom: явный выбор своей анимации по-прежнему даёт as_peek без сцены/портала",
+    /clip = "asw_peek"/.test(ownWalk) && /\[states\.as_peek\]/.test(ownWalk) && !ownWalk.includes("as_peek_leave") && !ownWalk.includes(".screen]"));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
 console.log("ALL BACKEND TESTS PASSED");

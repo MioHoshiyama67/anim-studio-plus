@@ -39660,6 +39660,7 @@ function loadDb() {
   if (db.idleReroll && db.idleReroll[1] <= db.idleReroll[0])
     db.idleReroll[1] = db.idleReroll[0] + 1;
   db.walk = cleanWalk(db.walk);
+  db.walk = migrateWalkPeek(db);
   db.work = cleanWork(db.work);
   db.mouse = { ...MOUSE_DEFAULTS, ...db.mouse };
   db.sleep = { ...SLEEP_DEFAULTS, ...db.sleep };
@@ -41161,12 +41162,77 @@ function builtinPackText(pack, bin = import_node_fs.readFileSync(engineFile())) 
     return found[0];
   throw new Error("\u041D\u0435 \u043D\u0430\u0448\u0451\u043B \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u044B\u0439 \u043D\u0430\u0431\u043E\u0440 \u0432 Astra \u2014 \u0432\u043E\u0437\u043C\u043E\u0436\u043D\u043E, \u0443 \u0442\u0435\u0431\u044F \u0434\u0440\u0443\u0433\u0430\u044F \u0432\u0435\u0440\u0441\u0438\u044F Astra");
 }
+var BUILTIN_FALLBACK_STATES = ["idle", "glance", "think", "taken", "call", "ponder", "greet", "depart", "remind_stand", "remind_leave", "remind_enter", "remind_peek", "remind_ack", "sit", "drag", "perch_drop", "perch_return", "perch_back", "sit_down", "seat", "move", "air", "dance_slow", "dance_mid", "dance_fast", "dance_work", "dance_work_fast", "sit_dance_work", "sit_dance_slow", "sit_dance_mid", "sit_dance_fast", "stretch", "hello", "yawn"];
+var enginePathCache = "";
+var builtinTextCache = /* @__PURE__ */ new Map();
+function cachedEnginePath() {
+  if (enginePathCache && import_node_fs.existsSync(enginePathCache))
+    return enginePathCache;
+  enginePathCache = engineFile();
+  return enginePathCache;
+}
+// Текст встроенного набора читаем из движка один раз на набор; если движок не найден
+// (например, в юнит-тестах), берём список состояний встроенной «Nayu», чтобы cue и UI
+// всё равно знали реальные имена состояний, а не возвращали пустоту.
+function builtinPackTextCached(pack) {
+  if (!pack || !String(pack).startsWith("builtin:"))
+    return "";
+  if (builtinTextCache.has(pack))
+    return builtinTextCache.get(pack);
+  let text = "";
+  try {
+    text = builtinPackText(pack, import_node_fs.readFileSync(cachedEnginePath()));
+  } catch {
+    text = "";
+  }
+  builtinTextCache.set(pack, text);
+  return text;
+}
+function wornPackInfo(charId = activeCharacter()) {
+  const f = basePackFile(charId);
+  if (f) {
+    try {
+      return { file: f, pack: "", builtin: false, text: import_node_fs.readFileSync(f, "utf8") };
+    } catch {
+      return { file: f, pack: "", builtin: false, text: "" };
+    }
+  }
+  try {
+    const c = readCharacter(charId);
+    const pack = packOf(c);
+    if (c.kind === "vrm" && pack.startsWith("builtin:")) {
+      let text = builtinPackTextCached(pack);
+      if (!text)
+        text = BUILTIN_FALLBACK_STATES.map((n) => `[states.${n}]`).join("\n");
+      return { file: "", pack, builtin: true, text };
+    }
+  } catch {
+  }
+  return { file: "", pack: "", builtin: false, text: "" };
+}
+function stateInPackText(text, state) {
+  const st = String(state || "").trim();
+  if (!text || !st)
+    return false;
+  return new RegExp("^\\[states\\." + reEscape(st) + "\\]", "m").test(String(text));
+}
+function stateInWornPack(state, charId = activeCharacter()) {
+  return stateInPackText(wornPackInfo(charId).text, state);
+}
 function makeOwnPack(charId = activeCharacter()) {
   const c = readCharacter(charId);
   const pack = packOf(c);
   if (c.kind !== "vrm" || !pack.startsWith("builtin:"))
     throw new Error("\u0423 \u044D\u0442\u043E\u0433\u043E \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0430 \u0443\u0436\u0435 \u0441\u0432\u043E\u0439 \u043D\u0430\u0431\u043E\u0440 \u0430\u043D\u0438\u043C\u0430\u0446\u0438\u0439");
-  const base = unretire(builtinPackText(pack));
+  let baseText = "";
+  try {
+    baseText = builtinPackText(pack, import_node_fs.readFileSync(cachedEnginePath()));
+  } catch {
+    baseText = builtinPackText(pack);
+  }
+  const base = unretire(baseText);
+  if (!base)
+    throw new Error("\u041D\u0435 \u043D\u0430\u0448\u0451\u043B \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u044B\u0439 \u043D\u0430\u0431\u043E\u0440 \u0432 Astra");
   const stem = (charId.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "character") + "-anims";
   let id = stem;
   for (let n = 2; import_node_fs.existsSync(import_node_path.join(PACK_ROOT, "animpacks", id)); n++)
@@ -41322,7 +41388,7 @@ function stripOurWith(t) {
     return kept.length ? `${a}${kept.map(tomlStr).join(", ")}${c}\n` : "";
   });
 }
-function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], sleepOn = false, db = null) {
+function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], sleepOn = false, db = null, allMirrors = false) {
   let t = text;
   t = t.replace(/^[ \t]*clip[ \t]*=[ \t]*"as_fx_[A-Za-z0-9_]+"[ \t]*# as-fx-hub[ \t]*\r?\n?/m, "");
   const b = t.indexOf(FX_BEGIN);
@@ -41333,21 +41399,21 @@ function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], 
   t = stripOurWith(t);
   const fxNames = fxNamesOf(anims, db);
   const preJob = workHub(t) ? workToml(workKinds, t, db) : { names: [], rows: [] };
+  const napPre = sleepOn ? sleepToml(t, preJob.rows.length > 0) : { names: [], rows: [] };
   let hub = fxHub(t);
   let hubName = hub;
-  if (!hubName && (fxNames.length || preJob.names.length)) {
+  if (!hubName && (fxNames.length || preJob.names.length || napPre.names.length)) {
     const noneRe = /^\[interactions\.none\][ \t]*\r?\n/m.exec(t);
     if (noneRe) {
       const at = noneRe.index + noneRe[0].length;
-      hubName = [...fxNames, ...preJob.names][0];
+      hubName = [...fxNames, ...preJob.names, ...napPre.names][0];
       t = t.slice(0, at) + `clip = "${hubName}"   # as-fx-hub\n` + t.slice(at);
       hub = hubName;
     }
   }
-  const head = hub ? new RegExp(`^\\[effects\\.${reEscape(hub)}\\][ \\t]*$`, "m").exec(t) : null;
   const job2 = workHub(t) ? workToml(workKinds, t, db) : { names: [], rows: [] };
-  const nap = head && sleepOn ? sleepToml(t, job2.rows.length > 0) : { names: [], rows: [] };
-  const mirrorRows = playMirrorToml(db, t);
+  const nap = sleepOn ? sleepToml(t, job2.rows.length > 0) : { names: [], rows: [] };
+  const mirrorRows = playMirrorToml(db, t, { all: allMirrors, anims });
   let fxRows = [];
   if (hubName) {
     const allNames = [...fxNames, ...job2.names, ...nap.names];
@@ -41363,7 +41429,7 @@ function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], 
     if (!ownHub)
       fxRows = fxToml(anims, previewId, db);
   }
-  if (!hubName && b < 0 && !anims.some((a) => a.base) && !walkMade.walks?.length && !walkMade.peek && !mirrorRows.length)
+  if (!hubName && b < 0 && !anims.some((a) => a.base) && !walkMade.walks?.length && !walkMade.peek && !mirrorRows.length && !job2.names.length && !nap.names.length)
     return "";
   const rows = [...baseToml(anims, t), ...walkToml(walkMade, t), ...job2.rows, ...nap.rows, ...fxRows, ...mirrorRows];
   if (rows.length)
@@ -41423,8 +41489,21 @@ function writeBaseFx(db, previewId) {
   } catch {
   }
   try {
-    materializeMirrors(db);
+    materializeMirrors(db, true);
   } catch {
+  }
+  // Встроенный набор движка нельзя дописать, а команда anim_play играет только состояния
+  // надетого набора. Поэтому привязанному персонажу со встроенным набором делаем его
+  // собственную копию на диске (как кнопка «Сделать свой набор») — тогда все добавленные
+  // анимации, peek, walk, work и сон попадают в носимый набор.
+  for (const c of listCharacters().list) {
+    if (!c.attached || basePackFile(c.id))
+      continue;
+    try {
+      if (canMakeOwnPack(c.id))
+        makeOwnPack(c.id);
+    } catch {
+    }
   }
   const files = /* @__PURE__ */ new Map();
   for (const c of listCharacters().list) {
@@ -41452,7 +41531,7 @@ function writeBaseFx(db, previewId) {
       }
       const mine = anims.filter((a) => !who.every((id) => skipped(a, id)));
       const next = unretire(smoothDanceText(
-        withBaseFx(text, mine, previewId, walkMade, workKinds, db.sleep.on, db) || text,
+        withBaseFx(text, mine, previewId, walkMade, workKinds, db.sleep.on, db, true) || text,
         db.smoothDance !== false,
         danceReroll(db, mine.filter((a) => atTime(a, currentPeriod())))
       ));
@@ -41917,6 +41996,27 @@ var PLAY_MIRROR_SAFE = (s2) => String(s2 || "").replace(/[^A-Za-z0-9_]+/g, "_").
 function libIdOf(x) {
   return PLAY_MIRROR_SAFE(String(x && x.state || "").replace(/^as_lib_/, "") || String(x && x.lib_state || "").replace(/^lib_/, "") || "clip");
 }
+function mirrorOfAnim(a) {
+  if (!a || a.enabled === false || a.kind === "glb" || !a.id)
+    return null;
+  const rel = String(a.clipFile || a.file || "").replace(/\\/g, "/");
+  if (!rel)
+    return null;
+  const id = PLAY_MIRROR_SAFE(a.id);
+  const src = "clips/" + rel;
+  const ext = (/\.(vrma|glb)$/i.exec(src)?.[1] || "vrma").toLowerCase();
+  return { kind: "anim", key: "as_" + a.id, mirror: "as_pa_" + id, clip: "as_pac_" + id, file: "as_pac_" + id + "." + ext, src, fade: clampFadeV3(a.fade, 0.5), title: String(a.title || a.id) };
+}
+function mirrorOfLib(x) {
+  if (!x || x.enabled === false)
+    return null;
+  const id = libIdOf(x);
+  const src = String(x.file || "").replace(/\\/g, "/");
+  if (!src)
+    return null;
+  const ext = (/\.(vrma|glb)$/i.exec(src)?.[1] || "glb").toLowerCase();
+  return { kind: "lib", key: String(x.lib_state || "lib_" + id), mirror: "as_pl_" + id, clip: "as_plc_" + id, file: "as_plc_" + id + "." + ext, src, fade: clampFadeV3(x.fade, 0.35), title: String(x.title || id) };
+}
 function mirrorAnimOf(db, state) {
   const st = String(state || "").trim();
   if (!st || st === "random")
@@ -41930,36 +42030,28 @@ function mirrorAnimOf(db, state) {
     lid = st.slice(6);
   if (lid) {
     const x = (db && db.lib || []).find((e) => e && (e.state === "as_lib_" + lid || e.lib_state === "lib_" + lid || e.state === st || e.lib_state === st));
-    if (!x || x.enabled === false)
-      return null;
-    const id = libIdOf(x);
-    const src = String(x.file || "").replace(/\\/g, "/");
-    if (!src)
-      return null;
-    const ext = (/\.(vrma|glb)$/i.exec(src)?.[1] || "glb").toLowerCase();
-    return { kind: "lib", key: String(x.lib_state || "lib_" + id), mirror: "as_pl_" + id, clip: "as_plc_" + id, file: "as_plc_" + id + "." + ext, src, fade: clampFadeV3(x.fade, 0.35), title: String(x.title || id) };
+    return mirrorOfLib(x);
   }
   const am = /^as_(?:pa_)?(.+)$/.exec(st);
   if (!am)
     return null;
   const rawId = am[1];
   const a = (db && db.anims || []).find((e) => e && (e.id === rawId || "as_" + e.id === st || "as_pa_" + e.id === st));
-  if (!a || a.enabled === false || a.kind === "glb")
-    return null;
-  const id = PLAY_MIRROR_SAFE(a.id);
-  const src = "clips/" + String(a.clipFile || a.file || "").replace(/\\/g, "/");
-  const ext = (/\.(vrma|glb)$/i.exec(src)?.[1] || "vrma").toLowerCase();
-  return { kind: "anim", key: "as_" + a.id, mirror: "as_pa_" + id, clip: "as_pac_" + id, file: "as_pac_" + id + "." + ext, src, fade: clampFadeV3(a.fade, 0.5), title: String(a.title || a.id) };
+  return mirrorOfAnim(a);
 }
-function playMirrorList(db) {
+function addMirror(out, m) {
+  if (m && !out.has(m.mirror))
+    out.set(m.mirror, m);
+}
+// Зеркала для выбранных в поведении анимаций; если поведение вообще что-то выбирает,
+// добавляем и все включённые свои/библиотечные анимации — любая добавленная анимация
+// должна быть играбельна в надетом наборе (а не только прописанная в мышке/времени/работе).
+// all = true — принудительно все включённые (путь writeBaseFx / Apply).
+function playMirrorList(db, all = false) {
   const out = /* @__PURE__ */ new Map();
   if (!db)
     return out;
-  const add = (raw) => {
-    const m = mirrorAnimOf(db, raw);
-    if (m && !out.has(m.mirror))
-      out.set(m.mirror, m);
-  };
+  const add = (raw) => addMirror(out, mirrorAnimOf(db, raw));
   if (db.mouse && db.mouse.on) {
     add(db.mouse.near);
     add(db.mouse.shake);
@@ -41970,10 +42062,16 @@ function playMirrorList(db) {
   if (db.work && db.work.on)
     for (const v of Object.values(db.work.anims || {}))
       add(v);
+  if (all || out.size) {
+    for (const a of db.anims || [])
+      addMirror(out, mirrorOfAnim(a));
+    for (const x of db.lib || [])
+      addMirror(out, mirrorOfLib(x));
+  }
   return out;
 }
-function materializeMirrors(db) {
-  const list = [...playMirrorList(db).values()];
+function materializeMirrors(db, all = false) {
+  const list = [...playMirrorList(db, all).values()];
   for (const m of list) {
     try {
       const src = import_node_path.join(STUDIO, ...String(m.src).split("/"));
@@ -41993,12 +42091,16 @@ function materializeMirrors(db) {
   }
   return list;
 }
-function playMirrorToml(db, text) {
+function playMirrorToml(db, text, opts = {}) {
   const L = [];
   if (!db)
     return L;
   const has = (st) => new RegExp(`^\\[states\\.${reEscape(st)}\\]`, "m").test(text || "");
-  for (const m of playMirrorList(db).values()) {
+  const list = playMirrorList(db, opts === true || !!(opts && opts.all));
+  if (opts && typeof opts === "object" && Array.isArray(opts.anims))
+    for (const a of opts.anims)
+      addMirror(list, mirrorOfAnim(a));
+  for (const m of list.values()) {
     try {
       if (!import_node_fs.existsSync(import_node_path.join(STUDIO, ...String(m.src).split("/"))))
         continue;
@@ -42025,24 +42127,37 @@ function playMirrorToml(db, text) {
   }
   return L;
 }
-function cueStateFor(db, raw) {
+// Встроенные имена «Времени суток» из старых настроек, которых может не быть в копии
+// встроенного набора: подбираем ближайшее реально существующее состояние этого набора.
+var CUE_FALLBACKS = { stretch: ["stretch", "greet", "idle"], hello: ["hello", "greet", "idle"], yawn: ["yawn", "idle", "greet"] };
+// Чистая часть cueStateFor: какое имя состояния реально есть в тексте надетого набора.
+function resolveCueState(db, raw, packText) {
   const st = String(raw || "").trim();
   if (!st || st === "random")
     return "";
-  let own = "";
-  try {
-    const f = basePackFile();
-    own = f ? import_node_fs.readFileSync(f, "utf8") : "";
-  } catch {
-    own = "";
-  }
+  const text = String(packText || "");
+  const has = (name) => !!name && stateInPackText(text, name);
   const m = mirrorAnimOf(db, st);
-  if (!own)
-    return m ? "" : /^(as_|lib_)/.test(st) ? "" : st;
-  const hasOwn = (name) => new RegExp("^\\[states\\." + reEscape(name) + "\\]", "m").test(own);
-  if (m)
-    return hasOwn(m.mirror) ? m.mirror : hasOwn(st) ? st : "";
-  return hasOwn(st) ? st : "";
+  if (m) {
+    if (has(m.mirror))
+      return m.mirror;
+    if (has(m.key))
+      return m.key;
+    if (has(st))
+      return st;
+    return "";
+  }
+  if (has(st))
+    return st;
+  if (Object.prototype.hasOwnProperty.call(CUE_FALLBACKS, st))
+    for (const alt of CUE_FALLBACKS[st])
+      if (has(alt))
+        return alt;
+  return "";
+}
+function cueStateFor(db, raw, packText) {
+  const text = packText === void 0 ? wornPackInfo().text : String(packText || "");
+  return resolveCueState(db, raw, text);
 }
 async function lifeReact(ctx, cfg, phrase, state) {
   if (posing())
@@ -42145,7 +42260,7 @@ function cleanWalk(w = {}) {
   const out = { ...WALK_DEFAULTS, ...w };
   if (!Array.isArray(out.styles))
     out.styles = [];
-  if (w.anim && !Array.isArray(w.styles))
+  if (w.anim && !Array.isArray(out.styles))
     out.styles = [{ id: w.anim, flip: false }];
   delete out.anim;
   delete out.flip;
@@ -42154,12 +42269,27 @@ function cleanWalk(w = {}) {
   out.peekSecs = Math.max(1, Math.min(60, Math.round(Number(out.peekSecs) || PEEK_SECS_DEFAULT)));
   return out;
 }
+// Старые версии могли сохранить в walk.peek id своей анимации как значение по умолчанию.
+// Один раз при загрузке возвращаем умолчание — встроенную Remind_peek; явный выбор
+// (peekV = 2, его ставит setWalk) сохраняем, в том числе свою анимацию.
+function migrateWalkPeek(db) {
+  const w = db && db.walk;
+  if (!w || w.peekV === 2)
+    return w;
+  const p = w.peek == null ? "" : String(w.peek);
+  if (p && p !== PEEK_BUILTIN && (db.anims || []).some((a) => a && a.id === p))
+    w.peek = PEEK_BUILTIN;
+  w.peekV = 2;
+  return w;
+}
 // Чем выглядывать: встроенная Remind_peek из набора персонажа (remind_peek_in/loop/out),
 // своя анимация (id из db.anims) или ничего. Выключенная/пропавшая своя анимация — откат на Remind_peek.
 function peekPlan(db) {
   const w = db && db.walk || {};
   const secs = Math.max(1, Math.min(60, Math.round(Number(w.peekSecs) || PEEK_SECS_DEFAULT)));
-  const raw = String(w.peek == null ? "" : w.peek).trim();
+  let raw = String(w.peek == null ? "" : w.peek).trim();
+  if (raw.startsWith("anim:"))
+    raw = raw.slice(5).trim();
   if (!raw)
     return { kind: "none", secs, note: "" };
   if (raw === PEEK_BUILTIN)
@@ -42253,6 +42383,7 @@ function walkHeading(b) {
 function walkToml(made = {}, text) {
   const L = [];
   const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
+  const hasClip = (name) => new RegExp(`^[ \\t]*name[ \\t]*=[ \\t]*"${reEscape(name)}"[ \\t]*(?:#.*)?\\r?$`, "m").test(String(text || ""));
   const add = (st, clip, file, loop, speed, extra = []) => {
     L.push("[[clips]]", `name = ${tomlStr(clip)}`, `file = ${tomlStr(`${BASE_DIR}/${file}`)}`, ...extra, `loop = ${loop}`, `fade = ${loop ? "0.40" : "0.30"}`);
     if (speed !== 1)
@@ -42281,11 +42412,11 @@ function walkToml(made = {}, text) {
       // заходит (remind_peek_in), держит (remind_peek_loop), через secs секунд уходит за край
       // (end = remind_peek_out) и переходит в greet: сцены больше нет — окно возвращается на прежнее
       // место, и она прыжком появляется в нём (start = portal_appear) и машет, затем idle.
-      const clipsOk = ["remind_peek_in", "remind_peek_loop", "remind_peek_out"].every((n) => new RegExp(`name = "${n}"`).test(text));
+      const clipsOk = ["remind_peek_in", "remind_peek_loop", "remind_peek_out"].every(hasClip);
       if (clipsOk) {
         const canGreet = has("greet");
         const back = canGreet ? "greet" : "idle";
-        const canLeave = /^name = "portal_disappear"[ \t]*\r?$/m.test(text);
+        const canLeave = hasClip("portal_disappear");
         if (canLeave) {
           L.push(
             `[states.${PEEK_LEAVE}]`,
@@ -42480,15 +42611,21 @@ async function walkOnce(ctx, db, side, id) {
     const pace = Math.max(0.3, Math.min(3, Number(db.walk.pace) || 1));
     const step = walkSource(db, style.id);
     const pxPerSec = (step?.kind === "builtin" ? BUILTIN_MPS : WALK_MPS) * (Number(h) / 2) * (Number(step?.speed) || 1) * pace;
+    const walkCue = cueStateFor(db, walkState(style.id, dir));
+    if (!walkCue)
+      return { ok: false, note: "\u0421\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0445\u043e\u0434\u044c\u0431\u044b \u0435\u0449\u0451 \u043d\u0435 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043e \u0432 \u043d\u0430\u0431\u043e\u0440 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0430 \u2014 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u041f\u0440\u0438\u043c\u0435\u043d\u0438\u0442\u044c\u00bb." };
+    const idleCue = cueStateFor(db, "idle");
     const mark = logMark();
-    await ctx.fireTrigger("anim_play", { state: walkState(style.id, dir) });
+    await ctx.fireTrigger("anim_play", { state: walkCue });
     m.send(`${dir === "right" ? dist : -dist}|${pxPerSec}`);
     const limit = Date.now() + Math.ceil(dist / pxPerSec) * 1e3 + 15e3;
     let how = "";
     while (Date.now() < limit) {
       how = await m.next(Math.min(300, limit - Date.now()));
       if (how === "slow") {
-        await ctx.fireTrigger("anim_play", { state: "idle" });
+        if (idleCue)
+          await ctx.fireTrigger("anim_play", { state: idleCue }).catch(() => {
+          });
         continue;
       }
       if (how)
@@ -42497,14 +42634,18 @@ async function walkOnce(ctx, db, side, id) {
       if (cut) {
         m.kill();
         how = "interrupted";
-        if (cut[2])
-          await ctx.fireTrigger("anim_play", { state: `dance_${cut[2]}` }).catch(() => {
-          });
+        if (cut[2]) {
+          const danceCue = cueStateFor(db, `dance_${cut[2]}`);
+          if (danceCue)
+            await ctx.fireTrigger("anim_play", { state: danceCue }).catch(() => {
+            });
+        }
         break;
       }
     }
-    if (!["done", "grabbed", "moved", "interrupted"].includes(how))
-      await ctx.fireTrigger("anim_play", { state: "idle" });
+    if (!["done", "grabbed", "moved", "interrupted"].includes(how) && idleCue)
+      await ctx.fireTrigger("anim_play", { state: idleCue }).catch(() => {
+      });
     return { ok: true, dir, style: style.id, dist: Math.round(dist), how };
   } finally {
     m.kill();
@@ -42528,22 +42669,24 @@ async function walkAct(ctx, what, id) {
   try {
     const db = loadDb();
     if (what === "peek") {
-      if (peekPlan(db).kind === "none")
-        return { ok: false, note: "no peek animation" };
-      if (!ownPackHasStateName(PEEK_STATE))
-        return { ok: false, note: "\u0421\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0432\u044b\u0433\u043b\u044f\u0434\u044b\u0432\u0430\u043d\u0438\u044f \u0435\u0449\u0451 \u043d\u0435 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043e \u0432 \u043d\u0430\u0431\u043e\u0440 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0430 \u2014 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u041f\u0440\u0438\u043c\u0435\u043d\u0438\u0442\u044c\u00bb." };
       const pp = peekPlan(db);
+      if (pp.kind === "none")
+        return { ok: false, note: "no peek animation" };
+      const peekCue = cueStateFor(db, PEEK_STATE);
+      if (!peekCue)
+        return { ok: false, note: "\u0421\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0432\u044b\u0433\u043b\u044f\u0434\u044b\u0432\u0430\u043d\u0438\u044f \u0435\u0449\u0451 \u043d\u0435 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043e \u0432 \u043d\u0430\u0431\u043e\u0440 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0430 \u2014 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u041f\u0440\u0438\u043c\u0435\u043d\u0438\u0442\u044c\u00bb." };
       const mark = logMark();
       // Встроенная Remind_peek начинается с исчезновения на месте (as_peek_leave: portal_disappear),
       // затем as_peek у правого края; своя анимация играет сразу на месте.
-      const start = pp.kind === "builtin" && ownPackHasStateName(PEEK_LEAVE) ? PEEK_LEAVE : PEEK_STATE;
+      const leaveCue = pp.kind === "builtin" ? cueStateFor(db, PEEK_LEAVE) : "";
+      const start = leaveCue || peekCue;
       await ctx.fireTrigger("anim_play", { state: start });
       // Страховка: обычно as_peek сам уходит в greet (или idle) по state_secs >= secs (или по концу
       // клипа). Переходы cue движок не пишет в журнал как [anim] … -> …, поэтому удачный конец
       // виден по сцене/клипу выхода: окно вернулось домой ([stage] back home) или проигран
       // remind_peek_out. Если этого нет и она всё ещё в as_peek / as_peek_leave — вернуть её на
       // место: greet (окно назад и появление в нём) или idle, если greet в наборе нет.
-      const fallback = pp.kind === "builtin" && ownPackHasStateName("greet") ? "greet" : "idle";
+      const fallback = pp.kind === "builtin" ? cueStateFor(db, "greet") || cueStateFor(db, "idle") : cueStateFor(db, "idle");
       setTimeout(() => {
         try {
           const since = mark ? logSince(mark) : "";
@@ -42551,11 +42694,11 @@ async function walkAct(ctx, what, id) {
           const now = all.length ? all[all.length - 1][1] : "";
           if (pp.kind === "builtin") {
             const done = /\[stage\] back home|remind_peek_out/.test(since);
-            if (!done && (!all.length || now === PEEK_STATE || now === PEEK_LEAVE))
+            if (!done && fallback && (!all.length || now === PEEK_STATE || now === PEEK_LEAVE))
               ctx.fireTrigger("anim_play", { state: fallback }).catch(() => {
               });
-          } else if (!all.length || now === PEEK_STATE) {
-            ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {
+          } else if (fallback && (!all.length || now === PEEK_STATE)) {
+            ctx.fireTrigger("anim_play", { state: fallback }).catch(() => {
             });
           }
         } catch {
@@ -42586,7 +42729,8 @@ async function walkTick(ctx) {
   if (!standing())
     return;
   walk2.next = now + minutes(lo, hi);
-  const canWalk = walkStyles(db).length > 0, canPeek = peekPlan(db).kind !== "none" && ownPackHasStateName(PEEK_STATE);
+  const canWalk = walkStyles(db).some((s2) => ownPackHasStateName(walkState(s2.id, "right")) || ownPackHasStateName(walkState(s2.id, "left")));
+  const canPeek = peekPlan(db).kind !== "none" && ownPackHasStateName(PEEK_STATE);
   if (!canWalk && !canPeek)
     return;
   await walkAct(ctx, canPeek && (!canWalk || Math.random() < 0.3) ? "peek" : "walk");
@@ -42929,15 +43073,7 @@ function animDuration(db, a) {
   return f && f.rebuiltFile && Number(f.rebuiltDuration) > 0 ? Number(f.rebuiltDuration) : Number(a.duration) || 0;
 }
 function ownPackStates(ownText2) {
-  let text = ownText2;
-  if (text == null) {
-    try {
-      const f = basePackFile();
-      text = f ? import_node_fs.readFileSync(f, "utf8") : "";
-    } catch {
-      text = "";
-    }
-  }
+  const text = ownText2 == null ? wornPackInfo().text : String(ownText2 || "");
   const out = [];
   for (const m of String(text || "").matchAll(/^\[states\.([A-Za-z0-9_-]+)\][ \t]*\r?$/gm)) {
     const n = m[1];
@@ -42948,28 +43084,15 @@ function ownPackStates(ownText2) {
   return out;
 }
 function ownPackHasStateName(state, ownText2) {
-  let text = ownText2;
-  if (text == null) {
-    try {
-      const f = basePackFile();
-      text = f ? import_node_fs.readFileSync(f, "utf8") : "";
-    } catch {
-      text = "";
-    }
-  }
+  const text = ownText2 == null ? wornPackInfo().text : String(ownText2 || "");
   if (!text)
-    return true;
-  return new RegExp("^\\[states\\." + reEscape(state) + "\\][ \\t]*\\r?$", "m").test(text);
+    return false;
+  return stateInPackText(text, state);
 }
 function mouseChoice(db, state) {
   if (state !== MOUSE_RANDOM)
     return state;
-  let ownText = "";
-  try {
-    const f = basePackFile();
-    ownText = f ? import_node_fs.readFileSync(f, "utf8") : "";
-  } catch {
-  }
+  const ownText = wornPackInfo().text;
   const hasHello = /^\[states\.hello\]/m.test(ownText);
   const short = db.anims.filter((a) => a.base && a.enabled && (Number(a.duration) || 99) <= 6).map((a) => "as_" + a.id);
   const all = [...hasHello ? ["hello"] : [], ...short].filter((x) => x !== mouse.last);
@@ -42981,13 +43104,8 @@ function mousePlayPlan(db, state) {
   const raw = String(state || "").trim();
   if (!raw)
     return null;
-  let ownText = "";
-  try {
-    const f = basePackFile();
-    ownText = f ? import_node_fs.readFileSync(f, "utf8") : "";
-  } catch {
-  }
-  const ownFile = !!ownText;
+  const ownFile = !!basePackFile();
+  const ownText = wornPackInfo().text;
   // Свои и библиотечные анимации играют СРАЗУ: их зеркальные состояния as_pa_* / as_pl_* уже лежат
   // в наборе персонажа (playMirrorList → writeBaseFx). Без временной вставки и перезапуска движка.
   if (raw.startsWith("lib_") || raw.startsWith("as_lib_")) {
@@ -43131,9 +43249,9 @@ function zzzEffectOf(text) {
 }
 function sleepToml(text, working) {
   const idle = idleClipOf(text);
-  const z = zzzEffectOf(text);
-  if (!idle || !z || !fxHub(text))
+  if (!idle)
     return { names: [], rows: [] };
+  const z = zzzEffectOf(text);
   const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
   const yawn = stateClipOf(text, "yawn"), stretch = stateClipOf(text, "stretch");
   const L = [`[states.${SLEEP_STATE}]`, "[[states.as_sleep.variants]]", `clip = ${tomlStr(idle)}`];
@@ -43146,15 +43264,27 @@ function sleepToml(text, working) {
   if (working)
     L.push("[[states.as_sleep.transitions]]", 'on = "action_start"', `to = "${WORK_STATE}"`);
   L.push("");
-  const parts = [...text.matchAll(new RegExp(`^\\[effects\\.${reEscape(z.fx)}(\\.[\\w"]+)?\\][ \\t]*$`, "gm"))].filter((m) => !m[0].includes(".face]"));
-  let fx = parts.map((m) => tomlTable(text, m[0].slice(1, m[0].indexOf("]")))).join("\n").replace(new RegExp(`^\\[effects\\.${reEscape(z.fx)}`, "gm"), "[effects.as_sleep_zzz").replace(/^pet_states\s*=.*$/m, `pet_states = ["${SLEEP_STATE}"]`).replace(/^prop\s*=.*$/m, 'prop = "as_sleep_zzz"').replace(/^with\s*=.*\r?\n?/m, "");
-  if (!/^pet_states/m.test(fx))
-    fx = fx.replace(/^(kind\s*=.*)$/m, `$1
+  const zzzFile = `${FX_DIR}/zzz.png`;
+  let fx = "";
+  if (z) {
+    const parts = [...text.matchAll(new RegExp(`^\\[effects\\.${reEscape(z.fx)}(\\.[\\w"]+)?\\][ \\t]*$`, "gm"))].filter((m) => !m[0].includes(".face]"));
+    fx = parts.map((m) => tomlTable(text, m[0].slice(1, m[0].indexOf("]")))).join("\n").replace(new RegExp(`^\\[effects\\.${reEscape(z.fx)}`, "gm"), "[effects.as_sleep_zzz").replace(/^pet_states\s*=.*$/m, `pet_states = ["${SLEEP_STATE}"]`).replace(/^prop\s*=.*$/m, 'prop = "as_sleep_zzz"').replace(/^with\s*=.*\r?\n?/m, "");
+    if (!/^pet_states/m.test(fx))
+      fx = fx.replace(/^(kind\s*=.*)$/m, `$1
 pet_states = ["${SLEEP_STATE}"]`);
+  } else {
+    // В наборе нет готового эффекта zzz (например, в копии старого встроенного набора) —
+    // рисуем «Z z z» своей картинкой плагина, иначе состояние as_sleep не попадало в набор
+    // и команда anim_play отвечала CUE_STATE_UNKNOWN.
+    const E = ["[effects.as_sleep_zzz]", 'kind = "emit"', 'prop = "as_sleep_zzz"', `pet_states = ["${SLEEP_STATE}"]`, "fade_in = 0.3", "fade_out = 0.6", "[effects.as_sleep_zzz.emit]", 'bone = "head"'];
+    for (const [k, v] of Object.entries(FX_ICONS.zzz.emit))
+      E.push(`${k} = ${tomlVal(v, k)}`);
+    fx = E.join("\n");
+  }
   L.push(
     "[[props]]",
     'name = "as_sleep_zzz"',
-    `file = ${tomlStr(z.file)}`,
+    `file = ${tomlStr(z ? z.file : zzzFile)}`,
     "",
     fx.replace(/\s+$/, ""),
     "[effects.as_sleep_zzz.face]",
@@ -43177,16 +43307,21 @@ async function sleepTick(ctx) {
     dozing.on = false;
     if (avatarState().state.startsWith(WORK_STATE))
       return;
-    await ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {
-    });
+    const idleCue = cueStateFor(db, "idle");
+    if (idleCue)
+      await ctx.fireTrigger("anim_play", { state: idleCue }).catch(() => {
+      });
     return;
   }
   if (!s2.on || !nightNow(s2) || walk2.busy || avatarBusy || activity.idleSec < s2.after * 60)
     return;
   if (GAMES.has(activity.proc) || !standing())
     return;
+  const sleepCue = cueStateFor(db, SLEEP_STATE);
+  if (!sleepCue)
+    return;
   dozing.on = true;
-  await ctx.fireTrigger("anim_play", { state: SLEEP_STATE }).catch(() => {
+  await ctx.fireTrigger("anim_play", { state: sleepCue }).catch(() => {
   });
 }
 var work = { pos: 0, log: "", state: "", kind: "", pending: "", failed: false, active: false, carry: "" };
@@ -44322,6 +44457,7 @@ var app = plugin({
         if ("peek" in patch) {
           const pv = String(patch.peek || "");
           db.walk.peek = pv === PEEK_BUILTIN || db.anims.some((a) => a.id === pv) ? pv : "";
+          db.walk.peekV = 2;
         }
         if ("peekSecs" in patch)
           db.walk.peekSecs = Math.max(1, Math.min(60, Math.round(Number(patch.peekSecs) || PEEK_SECS_DEFAULT)));
@@ -44362,8 +44498,12 @@ var app = plugin({
         return db.sleep;
       },
       testSleep: async (_p, ctx) => {
+        const db = loadDb();
+        const state = cueStateFor(db, SLEEP_STATE);
+        if (!state)
+          return false;
         dozing.on = true;
-        await ctx.fireTrigger("anim_play", { state: SLEEP_STATE });
+        await ctx.fireTrigger("anim_play", { state });
         return true;
       },
       setWork: async (p) => {
@@ -44619,7 +44759,7 @@ var app = plugin({
   },
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
-var internals = { ownPackStates, ownPackHasStateName, cleanIcons, fxOf, fxNamesOf, fxHub, stripOurWith, glbHold, glbClipInfo, fitBoredCore, animFit, fitOf, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASE_KEYS, LIFE_DEFAULTS, lifeReact, mirrorAnimOf, playMirrorList, playMirrorToml, materializeMirrors, cueStateFor, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, peekPlan, PEEK_BUILTIN, PEEK_SECS_DEFAULT, healStickerTemps, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, workPackText, workStateAvailable, workCueTarget, workLine, workChunk, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, mousePlayPlan, mouseNotice, tempPackPrepare, tempPackRestore, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile, cleanLib, libPseudo, libBlockToml, libTick };
+var internals = { ownPackStates, ownPackHasStateName, cleanIcons, fxOf, fxNamesOf, fxHub, stripOurWith, glbHold, glbClipInfo, fitBoredCore, animFit, fitOf, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASE_KEYS, LIFE_DEFAULTS, lifeReact, mirrorAnimOf, mirrorOfAnim, mirrorOfLib, playMirrorList, playMirrorToml, materializeMirrors, cueStateFor, resolveCueState, stateInPackText, stateInWornPack, wornPackInfo, migrateWalkPeek, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, peekPlan, PEEK_BUILTIN, PEEK_SECS_DEFAULT, healStickerTemps, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, workPackText, workStateAvailable, workCueTarget, workLine, workChunk, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, mousePlayPlan, mouseNotice, tempPackPrepare, tempPackRestore, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile, cleanLib, libPseudo, libBlockToml, libTick };
 if (require.main === module)
   app.run();
 // Annotate the CommonJS export names for ESM import in node:

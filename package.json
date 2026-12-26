@@ -1,6 +1,6 @@
 {
   "name": "anim-studio-plus",
-  "version": "1.7.8",
+  "version": "1.7.9",
   "description": "Animation Controller for Astra (id anim-studio-plus)",
   "private": true,
   "main": "dist/index.js",
